@@ -1,5 +1,12 @@
 # Remote compose file — pulls pre-built images from ghcr.io instead of building.
-# Usage: docker compose -f docker-compose.remote.yml up -d
+# The image is published by CI: git tag vX.Y.Z -> :X.Y.Z (immutable release
+# tag), push to main -> :latest; feature branches publish nothing. Every tag
+# is a multi-arch manifest list (linux/amd64, linux/arm64, linux/arm/v7), so
+# docker pull resolves the right image on each host automatically.
+# This file tracks :latest; to pin an immutable release, edit the `image:`
+# line below to the desired :X.Y.Z tag.
+# Usage: cp .env.example .env  (env_file is required), then
+#        docker compose -f docker-compose.remote.yml up -d
 
 services:
   broker:

@@ -49,6 +49,25 @@ flowchart LR
 
 ## Deploy
 
+### Published image (CI)
+
+The image is published by the CI pipeline, not by manual pushes:
+
+- **Image reference:** `ghcr.io/stardome-technology/stardome-sead-broker`
+  (public package — pulling needs no `docker login`).
+- **Tag policy:**
+  - git tag `vX.Y.Z` → `:X.Y.Z` (immutable release tag)
+  - push to `main` → `:latest`
+  - feature branches publish nothing, so `:latest` always means "last
+    deliberate build on `main`". Deployed nodes should pin `:X.Y.Z` rather
+    than follow `:latest`.
+- **Supported architectures:** `linux/amd64`, `linux/arm64`, `linux/arm/v7`.
+  Every tag is a multi-arch manifest list, so `docker pull` resolves the
+  correct image on each host automatically (32-bit ARM hosts would otherwise
+  fail with "no matching manifest for linux/arm/v7").
+- Every published tag passes a Critical vulnerability gate
+  (Trivy `--severity CRITICAL --exit-code 1` against the pushed digest).
+
 ### Prerequisites
 
 - Docker + Docker Compose plugin
@@ -62,7 +81,9 @@ flowchart LR
 ### Quick start
 
 ```bash
-# 1. Edit .env with your configuration (see reference below)
+# 1. Configuration — docker-compose.remote.yml REQUIRES a .env next to it
+#    (env_file: required). See .env.example for the full contract.
+cp .env.example .env && $EDITOR .env
 #    At minimum: SEAD_EDGE_URL, EDGE_MODULE_ID, EDGE_ID, EDGE_ORG_ID
 
 # 2. Pull and run
@@ -71,6 +92,14 @@ docker compose -f docker-compose.remote.yml up -d
 
 # 3. Verify
 curl http://localhost:8088/health
+
+# Refresh to the newest published build
+docker compose -f docker-compose.remote.yml pull \
+  && docker compose -f docker-compose.remote.yml up -d
+```
+
+The compose file tracks `:latest`; to pin an immutable release, edit the
+`image:` line to the desired `:X.Y.Z` tag before pulling.
 
 ## Public ports to open
 
@@ -83,7 +112,6 @@ This is the only public port. The broker reaches the SEAD edge-service and the
 Stardome hardware over UART internally; no other ports need to be exposed. If
 clients are on the same host or Docker network, `8088` can stay closed to the
 internet as well.
-```
 
 ### Finding the serial device
 
@@ -141,14 +169,14 @@ directory to fall back to the system trust store.
 
 ## Configuration
 
-Create a `.env` file (copy from `.env` in this repo):
+Create a `.env` file (copy from `.env.example` in this repo):
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `STARDOME_CLIENT_PATH` | No | `/opt/stardome/bin/stardome-client` | Path to stardome-client binary |
+| `STARDOME_CLIENT_PATH` | No | — | Host path to the `stardome-client` binary FILE; mounted at `/opt/stardome/bin/stardome-client` in the container |
 | `STARDOME_PORT` | No | `/dev/ttyUSB0` | Serial device for hardware |
 | `STARDOME_BAUD` | No | `115200` | UART baud rate |
-| `STARDOME_TIMEOUT_MS` | No | `60000` | Hardware signing timeout (ms) |
+| `STARDOME_TIMEOUT_MS` | No | `20000` | Hardware signing timeout (ms) |
 | `STARDOME_SCHEME` | No | `v1.0.0_0` | CBOR scheme version |
 | `SEAD_EDGE_URL` | **Yes** | — | Edge-service ingest endpoint |
 | `SEAD_INGEST_TIMEOUT_SEC` | No | `30` | SEAD ingest timeout (s) |
@@ -156,11 +184,20 @@ Create a `.env` file (copy from `.env` in this repo):
 | `EDGE_ID` | **Yes** | — | Edge device ID (hex) |
 | `EDGE_ORG_ID` | **Yes** | — | Organization ID (hex) |
 | `SEAD_AUTH_SECRET` | No | — | **Shared secret** for authenticating `/ingest` to the gateway. In the Go-gateway topology this is the **same value as the stack's `SEAD_AUTH_SECRET`** (a bearer the gateway compares as a plain shared secret) — it is **not** a CBOR XMSS token. See "Credentials vs. tokens" below. |
+| `SEAD_CA_CERT` | No | `/etc/broker/certs/ca.crt` | Trust anchor for a self-signed/private-CA gateway TLS cert. A `./certs` directory is mounted read-only at `/etc/broker/certs`; leave empty to use the system trust store |
 | `GEN_TOKEN_PATH` | No | — | **Deprecated.** gen-token binary path (dev only). Prefer the shared-secret flow (`SEAD_AUTH_SECRET` = `SEAD_AUTH_SECRET`) or edge-service's per-pin token generation |
 | `EDGE_ORG_SIGNING_KEY` | No | — | Org XMSS signing key (only needed for legacy gen-token auto-gen) |
 | `EDGE_ORG_PUBLIC_KEY` | No | — | Org XMSS public key (only needed for legacy gen-token auto-gen) |
 | `EDGE_TOKEN_TTL` | No | `300` | Token TTL (s) |
 | `GEN_TOKEN_TIMEOUT_SEC` | No | `1800` | Auto-generation timeout (s) |
+| `PAYLOADS_DIR` | No | `/home/ubuntu/payloads` | Host directory mounted at `/data/payloads` (passed through to `stardome-client`) |
+| `SIGNATURES_DIR` | No | `/home/ubuntu/signatures` | Host directory mounted at `/data/signatures` (passed through to `stardome-client`) |
+| `NODE_NAMES` | No | — | Maps human-readable node names to SEAD edge_id hex values. Format: `NAME=hex,NAME=hex` (comma-separated `name=edge_id_hex` pairs) |
+| `REACTOR_ENABLED` | No | `true` (in `.env.example`) | Enable/disable the messaging reactor |
+| `REACTOR_POLL_INTERVAL` | No | `2.0` | Seconds between event polls |
+| `REACTOR_GATEWAY_OBSERVE` | No | `true` (in `.env.example`) | Observe/fetch via the gateway `:30080` HTTP surface; `false` keeps the co-located sead-core gRPC read |
+| `REACTOR_CORE_TARGET` | No | `sead-core:50051` | sead-core gRPC target (co-located compat mode only) |
+| `REACTOR_POLICY` | No | `{}` | Local reaction policy: `(msg, sender_edge_id) -> actions` (JSON) |
 
 ### Token modes
 
