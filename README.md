@@ -131,10 +131,18 @@ The `SEAD_EDGE_URL` can point to:
 - A remote gateway: `https://<IP>:30080`
 - Any reachable SEAD gateway (TLS)
 
-> **Hostname matters for TLS.** The gateway is TLS-only. Set `SEAD_EDGE_URL` to the
-> node's **LAN IP** (which is in the gateway cert's SAN). Do **not** use
-> `host.docker.internal` — with `SEAD_CA_CERT` verification the cert is not valid
-> for that hostname.
+> **Hostname must match the gateway cert's SAN.** The gateway is TLS-only. Set
+> `SEAD_EDGE_URL` to a name the gateway certificate is actually valid for:
+> - **Public-cert gateway (the reference deployment):** use the **public DNS
+>   name** (e.g. `https://edge.stardome.cloud:30080`). The cert is issued by a
+>   public CA (Let's Encrypt) with a **DNS SAN only** — an IP address will fail
+>   verification. Leave `SEAD_CA_CERT` at the system bundle
+>   (`/etc/ssl/certs/ca-certificates.crt`).
+> - **Private/self-signed-CA gateway (closed deployments):** use whatever name
+>   or IP is in that cert's SAN, and point `SEAD_CA_CERT` at the CA bundle (see
+>   below).
+>
+> Do **not** use `host.docker.internal` — it is never in a gateway cert's SAN.
 
 ### Trusting a gateway's TLS cert (closed deployments only)
 
@@ -198,6 +206,12 @@ Create a `.env` file (copy from `.env.example` in this repo):
 | `REACTOR_GATEWAY_OBSERVE` | No | `true` (in `.env.example`) | Observe/fetch via the gateway `:30080` HTTP surface; `false` keeps the co-located sead-core gRPC read |
 | `REACTOR_CORE_TARGET` | No | `sead-core:50051` | sead-core gRPC target (co-located compat mode only) |
 | `REACTOR_POLICY` | No | `{}` | Local reaction policy: `(msg, sender_edge_id) -> actions` (JSON) |
+| `ATTEST_REACTOR_ENABLED` | No | `false` | Enable the **attestation-chain reactor** (separate plane from the messaging reactor). Reuses `REACTOR_POLL_INTERVAL` / `REACTOR_CORE_TARGET` and the hardware signing vars |
+| `ATTEST_REACTOR_POLICY` | No | `""` | Attestation-plane policy (JSON). Permits `attest_commit` / `observe_only`; plain `commit` is rejected. Empty → observe-and-verify only (fail-closed) |
+| `ATTEST_VERIFY_GATEWAYS` | No | `""` | JSON map of author edge_id hex (or node name) → gateway base URL, used to `POST /verify` a foreign attestation at its author's gateway |
+| `ATTEST_CHALLENGE_MAX_ATTEMPTS` | No | `20` | Retry budget for UNAVAILABLE author challenges before the event is dropped as `abandoned_unavailable` (storm containment) |
+| `ATTEST_CHALLENGE_BACKOFF_BASE` | No | `2.0` | Exponential backoff base (s) for UNAVAILABLE challenges |
+| `ATTEST_CHALLENGE_BACKOFF_CAP` | No | `60.0` | Backoff cap (s) for UNAVAILABLE challenges |
 
 ### Token modes
 
